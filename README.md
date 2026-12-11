@@ -1,36 +1,44 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# 家計簿
 
-## Getting Started
+家族で共有して使う、シンプルな家計簿Webアプリです。
 
-First, run the development server:
+- 収入・支出の記録(日付・金額・カテゴリ・メモ・入力した人)
+- カテゴリごとの毎月の予算と、今月の実績の比較(予実管理)
+- 月ごとの明細(編集・削除)
+- メールアドレスで家族を招待して、同じ家計簿を共有
+
+技術構成: Next.js(App Router) + Supabase(認証・Postgres) 。Vercel での公開を想定しています。
+
+## 手元で動かす
+
+Docker が必要です。
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+npx supabase start          # ローカルの Supabase を起動し、マイグレーションを適用
+cp .env.example .env.local  # `npx supabase status` の API URL と anon key を書く
+npm run dev                 # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+ローカルではメール確認なしで登録できます。
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## 本番に出す(Supabase + Vercel)
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+1. Supabase でプロジェクトを作り、`supabase/migrations/` の SQL を実行する
+   (`npx supabase link` → `npx supabase db push` でも可)
+2. Supabase の Authentication > URL Configuration で Site URL を公開URLにし、
+   Redirect URLs に `https://<公開URL>/auth/confirm` を追加する
+3. Vercel にこのリポジトリをつなぎ、環境変数
+   `NEXT_PUBLIC_SUPABASE_URL` `NEXT_PUBLIC_SUPABASE_ANON_KEY` `NEXT_PUBLIC_SITE_URL` を設定する
 
-## Learn More
+## 使い方
 
-To learn more about Next.js, take a look at the following resources:
+1. 最初の人が登録すると、既定のカテゴリ付きで家計簿ができます
+2. 「設定」で予算を調整し、家族のメールアドレスを招待します
+3. 招待された人がそのメールアドレスで登録すると、同じ家計簿に参加します
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## 仕様メモ(最初の版の割り切り)
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- 予算はカテゴリごとに「毎月同じ金額」。月ごとに変える機能はまだありません
+- 1人が参加できる家計簿は1つ
+- 金額は円の整数
