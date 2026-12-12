@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { getSession, type Kind } from "@/lib/data";
@@ -32,7 +33,11 @@ export async function signUp(_: FormState, fd: FormData): Promise<FormState> {
   const supabase = await createClient();
   const password = String(fd.get("password") ?? "");
   if (password.length < 8) return { error: "パスワードは8文字以上にしてください。" };
-  const origin = process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
+  const h = await headers();
+  const origin =
+    process.env.NEXT_PUBLIC_SITE_URL ||
+    h.get("origin") ||
+    `${h.get("x-forwarded-proto") ?? "https"}://${h.get("host")}`;
   const { data, error } = await supabase.auth.signUp({
     email: str(fd, "email"),
     password,
