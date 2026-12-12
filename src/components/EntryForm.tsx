@@ -2,16 +2,17 @@
 
 import { useActionState, useEffect, useRef, useState } from "react";
 import { addTransaction, updateTransaction, type FormState } from "@/app/actions";
-import type { Category, Kind, Transaction } from "@/lib/data";
+import type { Category, Debt, Kind, Transaction } from "@/lib/data";
 import { Notice } from "./Notice";
 
 type Props = {
   categories: Category[];
   defaultDate: string;
   editing?: Transaction;
+  debts?: Debt[];
 };
 
-export function EntryForm({ categories, defaultDate, editing }: Props) {
+export function EntryForm({ categories, defaultDate, editing, debts = [] }: Props) {
   const [state, action, pending] = useActionState<FormState, FormData>(
     editing ? updateTransaction : addTransaction,
     null,
@@ -100,6 +101,19 @@ export function EntryForm({ categories, defaultDate, editing }: Props) {
         <label htmlFor="memo">メモ(任意)</label>
         <input id="memo" name="memo" type="text" defaultValue={editing?.memo} />
       </div>
+      {kind === "expense" && debts.length > 0 && (
+        <div className="field">
+          <label htmlFor="debt_id">借金の返済なら(任意)</label>
+          <select id="debt_id" name="debt_id" defaultValue={editing?.debt_id ?? ""}>
+            <option value="">返済ではない</option>
+            {debts.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
       <div className="full actions">
         <button className="btn btn-primary" type="submit" disabled={pending}>
           {editing ? "保存する" : "記録する"}

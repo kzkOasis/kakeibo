@@ -84,6 +84,7 @@ export async function addTransaction(_: FormState, fd: FormData): Promise<FormSt
     occurred_on,
     memo: str(fd, "memo"),
     created_by: user.id,
+    debt_id: kind === "expense" ? str(fd, "debt_id") || null : null,
   });
   if (error) return { error: `保存できませんでした: ${error.message}` };
   revalidatePath("/", "layout");
@@ -102,6 +103,7 @@ export async function updateTransaction(_: FormState, fd: FormData): Promise<For
       amount,
       occurred_on: str(fd, "occurred_on"),
       memo: str(fd, "memo"),
+      debt_id: str(fd, "kind") === "expense" ? str(fd, "debt_id") || null : null,
     })
     .eq("id", str(fd, "id"));
   if (error) return { error: `保存できませんでした: ${error.message}` };
@@ -207,4 +209,124 @@ export async function saveProfile(_: FormState, fd: FormData): Promise<FormState
   if (err) return { error: `保存できませんでした: ${err.message}` };
   revalidatePath("/", "layout");
   return { ok: "保存しました。" };
+}
+
+/* ---------- 借金 ---------- */
+
+const REPAY_CATEGORY = "借金の返済";
+
+function parseYen(raw: string) {
+  const n = Number(raw.replace(/[,，円\s]/g, "") || "0");
+  return Number.isInteger(n) ? n : null;
+}
+
+export async function addDebt(_: FormState, fd: FormData): Promise<FormState> {
+  const { supabase, householdId } = await getSession();
+  const name = str(fd, "name");
+  const principal = parseYen(str(fd, "principal"));
+  const balance = str(fd, "balance") ? parseYen(str(fd, "balance")) : principal;
+  const monthly = parseYen(str(fd, "monthly_payment"));
+  if (!name) return { error: "名前を入れてください。" };
+  if (!principal || principal <= 0) return { error: "借りた金額を1円以上で入れてください。" };
+  if (balance === null || balance < 0) return { error: "今の残高は0以上の整数で入れてください。" };
+  if (monthly === null || monthly < 0) return { error: "毎月の返済額は0以上の整数で入れてください。" };
+  const { error } = await supabase.from("debts").insert({
+    household_id: householdId,
+    name,
+    principal,
+    adjustment: balance - principal,
+    monthly_payment: monthly,
+  });
+  if (error) return { error: `追加できませんでした: ${error.message}` };
+  revalidatePath("/", "layout");
+  return { ok: `「${name}」を追加しました。` };
+}
+
+async function repayCategoryId(): Promise<string | null> {
+  const { supabase, householdId } = await getSession();
+  const { data } = await supabase
+    .from("categories")
+    .select("id, archived")
+    .eq("kind", "expense")
+    .eq("name", REPAY_CATEGORY)
+    .limit(1)
+    .maybeSingle();
+  if (data) {
+    if (data.archived) await supabase.from("categories").update({ archived: false }).eq("id", data.id);
+    return data.id;
+  }
+  const { data: created } = await supabase
+    .from("categories")
+    .insert({ household_id: householdId, kind: "expense", name: REPAY_CATEGORY, sort_order: 95 })
+    .select("id")
+    .single();
+  return created?.id ?? null;
+}
+
+export async function addRepayment(_: FormState, fd: FormData): Promise<FormState> {
+  const { supabase, user, householdId } = await getSession();
+  const debtId = str(fd, "debt_id");
+  const amount = parseAmount(str(fd, "amount"));
+  if (!debtId) return { error: "借金を選んでください。" };
+  if (!amount) return { error: "金額を1円以上の整数で入れてください。" };
+  const categoryId = await repayCategoryId();
+  if (!categoryId) return { error: "返済のカテゴリを用意できませんでした。" };
+  const { error } = await supabase.from("transactions").insert({
+    household_id: householdId,
+    category_id: categoryId,
+    kind: "expense",
+    amount,
+    occurred_on: str(fd, "occurred_on"),
+    memo: str(fd, "memo"),
+    created_by: user.id,
+    debt_id: debtId,
+  });
+  if (error) return { error: `保存できませんでした: ${error.message}` };
+  revalidatePath("/", "layout");
+  return { ok: `${amount.toLocaleString("ja-JP")}円の返済を記録しました。` };
+}
+
+export async function updateDebt(_: FormState, fd: FormData): Promise<FormState> {
+  const { supabase } = await getSession();
+  const id = str(fd, "id");
+  const name = str(fd, "name");
+  const principal = parseYen(str(fd, "principal"));
+  const monthly = parseYen(str(fd, "monthly_payment"));
+  if (!name) return { error: "名前を入れてください。" };
+  if (!principal || principal <= 0) return { error: "借りた金額を1円以上で入れてください。" };
+  if (monthly === null || monthly < 0) return { error: "毎月の返済額は0以上の整数で入れてください。" };
+  const { error } = await supabase
+    .from("debts")
+    .update({ name, principal, monthly_payment: monthly })
+    .eq("id", id);
+  if (error) return { error: `保存できませんでした: ${error.message}` };
+  revalidatePath("/", "layout");
+  return { ok: "保存しました。" };
+}
+
+/** 明細書の残高に合わせる: 手動修正額を逆算して保存 */
+export async function fixDebtBalance(_: FormState, fd: FormData): Promise<FormState> {
+  const { supabase } = await getSession();
+  const id = str(fd, "id");
+  const actual = parseYen(str(fd, "balance"));
+  if (actual === null || actual < 0) return { error: "残高は0以上の整数で入れてください。" };
+  const [{ data: debt }, { data: pays }] = await Promise.all([
+    supabase.from("debts").select("principal").eq("id", id).single(),
+    supabase.from("transactions").select("amount").eq("debt_id", id),
+  ]);
+  if (!debt) return { error: "見つかりませんでした。" };
+  const repaid = (pays ?? []).reduce((s, p) => s + (p.amount as number), 0);
+  const { error } = await supabase
+    .from("debts")
+    .update({ adjustment: actual - debt.principal + repaid })
+    .eq("id", id);
+  if (error) return { error: `保存できませんでした: ${error.message}` };
+  revalidatePath("/", "layout");
+  return { ok: `残高を${actual.toLocaleString("ja-JP")}円に直しました。` };
+}
+
+export async function setDebtArchived(id: string, archived: boolean) {
+  const { supabase } = await getSession();
+  await supabase.from("debts").update({ archived }).eq("id", id);
+  revalidatePath("/", "layout");
 }

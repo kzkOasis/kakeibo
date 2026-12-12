@@ -1,11 +1,15 @@
 import Link from "next/link";
 import { EntryForm } from "@/components/EntryForm";
 import { MonthNav } from "@/components/MonthNav";
-import { getCategories, getTransactions, parseMonth, todayJST, yen } from "@/lib/data";
+import { getCategories, getDebts, getTransactions, parseMonth, todayJST, yen } from "@/lib/data";
 
 export default async function HomePage({ searchParams }: PageProps<"/">) {
   const month = parseMonth((await searchParams).m);
-  const [allCategories, txs] = await Promise.all([getCategories(true), getTransactions(month)]);
+  const [allCategories, txs, debts] = await Promise.all([
+    getCategories(true),
+    getTransactions(month),
+    getDebts(),
+  ]);
 
   const spent = new Map<string, number>();
   let income = 0;
@@ -53,7 +57,7 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
 
       <section className="section">
         <h2>記録する</h2>
-        <EntryForm categories={activeCategories} defaultDate={defaultDate} />
+        <EntryForm categories={activeCategories} defaultDate={defaultDate} debts={debts} />
       </section>
 
       <section className="section">
@@ -74,15 +78,15 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
           </thead>
           <tbody>
             {rows.map((r) => {
-              const over = r.remain < 0;
-              const ratio = r.monthly_budget > 0 ? Math.min(r.actual / r.monthly_budget, 1) : r.actual > 0 ? 1 : 0;
+              const over = r.monthly_budget > 0 && r.remain < 0;
+              const ratio = r.monthly_budget > 0 ? Math.min(r.actual / r.monthly_budget, 1) : 0;
               return (
                 <tr key={r.id}>
                   <td>
                     <Link href={`/records?m=${month.key}&c=${r.id}`} style={{ textDecoration: "none" }}>
                       {r.name}
                     </Link>
-                    {r.monthly_budget > 0 || r.actual > 0 ? (
+                    {r.monthly_budget > 0 ? (
                       <div className={`bar${over ? " is-over" : ""}`} aria-hidden>
                         <span style={{ width: `${ratio * 100}%` }} />
                       </div>
@@ -91,7 +95,7 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
                   <td className="num muted">{r.monthly_budget > 0 ? yen(r.monthly_budget) : "—"}</td>
                   <td className="num">{yen(r.actual)}</td>
                   <td className={`num${over ? " over" : ""}`}>
-                    {r.monthly_budget === 0 && r.actual === 0
+                    {r.monthly_budget === 0
                       ? ""
                       : over
                         ? `${yen(-r.remain)} 超過`
